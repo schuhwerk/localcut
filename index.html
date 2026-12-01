@@ -6,7 +6,7 @@
 <title>LocalCut</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="app-version" content="2025-01-08-v1">
+<meta name="app-version" content="2026-12-02-v1">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="manifest" href="manifest.json">
 <script src="coi-serviceworker.js"></script>
@@ -31,7 +31,9 @@
     <div class="modal">
         <h3>Processing Output</h3>
         <div id="log-con"></div>
+        <div id="log-st"></div>
         <div class="f-row" style="justify-content:flex-end">
+            <button class="btn" id="stop-btn" onclick="stop()" style="display:none">Stop</button>
             <button class="btn" onclick="$('log-ov').style.display='none'">Close</button>
             <button class="btn btn-p" id="cp-btn" onclick="copyLog()">Copy Log</button>
         </div>
@@ -42,15 +44,19 @@
     <div class="modal">
         <h3>Settings</h3>
         <div class="set-row">
-            <div><label>Quality (CRF)</label><small>18=High, 23=Default, 28=Low</small></div>
+            <div><label>Mode</label><small>Copy: fast, lossless, starts at the keyframe before In<br>Re-encode: exact cuts, slow</small></div>
+            <select id="s-mode"><option value="copy">Copy</option><option value="enc">Re-encode</option></select>
+        </div>
+        <div class="set-row">
+            <div><label>Quality (CRF)</label><small>Re-encode only. 18=High, 23=Default, 28=Low</small></div>
             <input type="number" id="s-crf" value="23" style="width:60px">
         </div>
         <div class="set-row">
-            <label>Rotation</label>
+            <div><label>Rotation</label><small>Re-encode only</small></div>
             <select id="s-rot"><option value="0">0°</option><option value="90">90° CW</option><option value="180">180°</option><option value="270">90° CCW</option></select>
         </div>
         <div class="set-row">
-            <label>Scale (1.0 = 100%)</label>
+            <div><label>Scale (1.0 = 100%)</label><small>Re-encode only</small></div>
             <input type="number" id="s-sc" value="1.0" step="0.1" style="width:60px">
         </div>
         <div class="set-row"><label>Keep Metadata</label><input type="checkbox" id="s-meta" checked></div>
@@ -68,7 +74,7 @@
     <button class="btn btn-icon" onclick="$('sets-ov').style.display='flex'" title="Settings">⚙️</button>
     <button class="btn btn-icon" onclick="showHelp()" title="Help">?</button>
     <button class="btn btn-icon" id="b-close" onclick="closeVideo()" title="Close Video" style="display:none">×</button>
-    
+
     <div class="f-grow f-col" style="justify-content:center">
         <div class="fname" id="fname">No File Loaded</div>
         <span class="keys">[Space] Play/Pause &nbsp; [I] In &nbsp; [O] Out &nbsp; [Enter] Add</span>
@@ -89,6 +95,7 @@
         <input type="file" id="f-in" accept="video/*" hidden onchange="load(this.files[0])">
     </div>
     <video id="v" controls playsinline style="display:none"></video>
+    <div id="no-pic"></div>
 </div>
 
 <div id="editor">
@@ -105,7 +112,10 @@
 <script>
 const $ = id => document.getElementById(id);
 const vid = $('v');
-let file = null, secs = [], draft = {s:0, e:0, n:''}, ffmpeg = null;
+let file = null, secs = [], draft = {s:0, e:0, n:''}, ffmpeg = null, busy = false, stopped = false;
+const now = () => +vid.currentTime.toFixed(2);
+const num = v => parseFloat(v) || 0;
+const mmss = t => (t/60|0) + ':' + String(t%60|0).padStart(2,'0');
 
 // UPDATE CHECK
 if (navigator.serviceWorker) {
@@ -129,11 +139,12 @@ function closeVideo() {
     vid.removeAttribute('src'); // Clear source
     vid.load(); // Force unload
     vid.style.display = 'none';
+    noPic('');
     $('b-close').style.display = 'none';
     $('empty').style.display = 'flex';
     $('fname').innerText = 'No File Loaded';
     $('tm').innerText = '0:00';
-    secs = []; 
+    secs = [];
     draft = {s:0, e:0, n:''};
     render();
 }
@@ -143,17 +154,18 @@ function load(f) {
     $('fname').innerText = f.name;
     $('empty').style.display = 'none';
     vid.style.display = 'block';
+    noPic('');
     $('b-close').style.display = 'flex';
     if(vid.src) URL.revokeObjectURL(vid.src);
     vid.src = URL.createObjectURL(f);
-    
+
     // Restore
     secs = []; draft = {s:0,e:0,n:''};
     try {
         const d = JSON.parse(localStorage.getItem(`lc_${f.name}_${f.size}`));
         if(d) { secs = d.secs || (Array.isArray(d)?d:[]); draft = d.dft || draft; toast(`Restored ${secs.length}`); }
     } catch(e){}
-    
+
     if(!draft.n) draft.n = (secs.length+1)+'';
     render();
 }
@@ -164,6 +176,13 @@ function save() { if(file) localStorage.setItem(`lc_${file.name}_${file.size}`, 
 vid.ontimeupdate = () => $('tm').innerText = (vid.currentTime/60|0) + ':' + (vid.currentTime%60).toFixed(1).padStart(4,'0');
 function spd(d) { vid.playbackRate = Math.max(0.25, vid.playbackRate+d); $('spdv').innerText = vid.playbackRate+'x'; }
 
+// Browsers without a decoder for the video track (e.g. HEVC/H.265 in Chrome on Linux) play only the audio
+// (videoWidth 0) or refuse the file. ffmpeg.wasm has its own decoders, so cutting still works.
+function noPic(msg) { $('no-pic').innerText = msg; $('no-pic').style.display = msg ? 'block' : 'none'; }
+vid.onloadedmetadata = () => noPic(vid.videoWidth ? '' :
+    "No picture: this browser can't decode this video's codec (phone videos are often HEVC/H.265). Audio, times and cutting still work.");
+vid.onerror = () => { if(file) noPic("This browser can't play this file. You can still type In/Out times and cut."); };
+
 // EDITOR RENDER
 function render() {
     $('lst').innerHTML = secs.map((s,i) => row(i, s)).join('') + row(-1, draft, true);
@@ -171,9 +190,9 @@ function render() {
 
 function row(i, d, isD) {
     const fn = (f,v) => isD ? `draft.${f}=${v};save();render()` : `secs[${i}].${f}=${v};save()`;
-    const set = f => isD ? `draft.${f}=vid.currentTime.toFixed(2);save();render()` : `secs[${i}].${f}=vid.currentTime.toFixed(2);save();render()`;
+    const set = f => isD ? `draft.${f}=now();save();render()` : `secs[${i}].${f}=now();save();render()`;
     const nameFn = isD ? `draft.n=this.value;save()` : `secs[${i}].n=this.value;save()`;
-    
+
     // Original Group HTML structure
     const grp = (f,v,k) => `
     <div class="t-grp">
@@ -185,16 +204,16 @@ function row(i, d, isD) {
     // Original Row HTML structure
     return `<div class="row ${isD?'draft':''}">
         ${grp('s', d.s, 'In (I)')} ${grp('e', d.e, 'Out (O)')}
-        <input class="name-in" value="${d.n}" onchange="${nameFn}" placeholder="Name">
-        ${isD ? `<button class="act-btn add" onclick="add()">＋</button>` 
+        <input class="name-in" value="${String(d.n).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" onchange="${nameFn}" placeholder="Name">
+        ${isD ? `<button class="act-btn add" onclick="add()">＋</button>`
               : `<button class="act-btn del" onclick="secs.splice(${i},1);save();render()">×</button>`}
     </div>`;
 }
 
 function add() {
-    if(draft.e <= draft.s) return toast('End time must be after Start');
+    if(num(draft.e) <= num(draft.s)) return toast('End time must be after Start');
     secs.push({...draft});
-    draft.s = parseFloat(vid.currentTime.toFixed(2)); draft.e = 0; draft.n = (secs.length+1)+'';
+    draft.s = now(); draft.e = 0; draft.n = (secs.length+1)+'';
     save(); render();
     setTimeout(() => $('lst').scrollTop = $('lst').scrollHeight, 50);
 }
@@ -204,101 +223,159 @@ window.onkeydown = e => {
     if(e.target.tagName==='INPUT') return;
     const k = e.key.toLowerCase();
     if(k===' ') { e.preventDefault(); vid.paused?vid.play():vid.pause(); }
-    if(k==='i') { draft.s = vid.currentTime.toFixed(2); save(); render(); }
-    if(k==='o') { draft.e = vid.currentTime.toFixed(2); save(); render(); }
+    if(k==='i') { draft.s = now(); save(); render(); }
+    if(k==='o') { draft.e = now(); save(); render(); }
     if(k==='enter') add();
 };
 
 // PROCESSING
 function getSegs() {
     const arr = [...secs];
-    if(draft.e > draft.s) arr.push({...draft, n: draft.n || 'draft'});
-    return arr.filter(s => s.e > s.s);
+    if(num(draft.e) > num(draft.s)) arr.push({...draft, n: draft.n || 'draft'});
+    return arr.map(s => ({s: num(s.s), e: num(s.e), n: String(s.n || 'cut')})).filter(s => s.e > s.s);
 }
 
-function getCmds(isWasm) {
+const safeName = n => n.replace(/[\\/:*?"'<>|]+/g, '_');
+const shq = a => /^[\w@%+=:,.\/-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`;
+
+// One job per output name; its runs are ffmpeg calls ({args, dur}) and the last one writes job.out.
+// Copy mode with several segments under one name cuts each into a part file and joins the parts
+// with the concat demuxer (job.list).
+function getJobs(inp, native) {
     const segs = getSegs();
     if(!segs.length) return null;
     const grps = {}; segs.forEach(s => (grps[s.n] = grps[s.n]||[]).push(s));
-    
-    const rot = $('s-rot').value, scale = $('s-sc').value;
-    const cmds = [];
 
-    for(let k in grps) {
-        let f = "", m = "";
-        grps[k].forEach((s,i) => {
-            f += `[0:v]trim=${s.s}:${s.e},setpts=PTS-STARTPTS[v${i}];[0:a]atrim=${s.s}:${s.e},asetpts=PTS-STARTPTS[a${i}];`;
-            m += `[v${i}][a${i}]`;
-        });
-        f += `${m}concat=n=${grps[k].length}:v=1:a=1[v][a]`;
-        
-        let vf = [];
-        if(scale != 1) vf.push(`scale=iw*${scale}:-1`);
-        if(rot == 90) vf.push("transpose=1"); else if(rot==180) vf.push("transpose=2,transpose=2"); else if(rot==270) vf.push("transpose=2");
-        if(vf.length) f += `;[v]${vf.join(',')}[outv]`; else f+=`;[v]null[outv]`;
+    const copy = $('s-mode').value === 'copy', meta = $('s-meta').checked;
+    const crf = $('s-crf').value, rot = $('s-rot').value, scale = $('s-sc').value;
+    const base = safeName(file.name.replace(/\.[^.]*$/, ''));
+    const ext = copy && /\.\w+$/.test(file.name) ? file.name.match(/\.\w+$/)[0] : '.mp4';
+    const venc = !native ? ['-c:v','libx264','-crf',crf,'-preset','ultrafast']
+               : $('s-cuda').checked ? ['-c:v','h264_nvenc','-cq',crf] : ['-c:v','libx264','-crf',crf];
+    // -ss before -i seeks to the keyframe before In instead of decoding from the start of the file.
+    const seek = s => ['-ss', String(s.s), '-t', String(+(s.e - s.s).toFixed(3)), '-i', inp];
+    const cut = (s, out) => ({ dur: s.e - s.s, args: [...seek(s), '-map','0:v:0', '-map','0:a:0?', '-c','copy',
+        '-map_metadata', meta ? '0' : '-1', '-avoid_negative_ts','make_zero', out] });
 
-        cmds.push({ name: `cut_${file.name.split('.')[0]}_${k}.mp4`, filter: f, map: ['[outv]','[a]'] });
-    }
-    return cmds;
+    return Object.entries(grps).map(([k, g]) => {
+        const out = `cut_${base}_${safeName(k)}${ext}`;
+        const dur = g.reduce((a, s) => a + s.e - s.s, 0);
+        if(!copy) {
+            let f = g.map((_, i) => `[${i}:v][${i}:a]`).join('') + `concat=n=${g.length}:v=1:a=1[v][a]`;
+            const vf = [];
+            if(scale != 1) vf.push(`scale=iw*${scale}:-2`);
+            if(rot == 90) vf.push("transpose=1"); else if(rot==180) vf.push("transpose=2,transpose=2"); else if(rot==270) vf.push("transpose=2");
+            f += `;[v]${vf.join(',') || 'null'}[outv]`;
+            return { out, runs: [{ dur, args: [...g.flatMap(seek), '-filter_complex', f, '-map','[outv]', '-map','[a]',
+                ...venc, '-fps_mode','vfr', '-c:a','aac', '-map_metadata', meta ? '0' : '-1', out] }] };
+        }
+        if(g.length === 1) return { out, runs: [cut(g[0], out)] };
+        const parts = g.map((_, i) => `${out.slice(0, -ext.length)}.part${i}${ext}`), list = `${out}.txt`;
+        return { out, parts, list, runs: [...g.map((s, i) => cut(s, parts[i])), { dur, args: ['-f','concat', '-safe','0',
+            '-i', list, '-i', inp, '-map','0', '-c','copy', '-map_metadata', meta ? '1' : '-1', out] }] };
+    });
 }
+const listTxt = j => j.parts.map(p => `file '${p}'\n`).join('');
 
 function genCmd() {
     if(!file) return toast('No file loaded');
-    const cmds = getCmds(false);
-    if(!cmds) return toast('No segments defined');
-    const crf = $('s-crf').value, cuda = $('s-cuda').checked, meta = $('s-meta').checked;
-    const log = cmds.map(c => 
-        `ffmpeg -i "${file.name}" -filter_complex "${c.filter}" -map "${c.map[0]}" -map "${c.map[1]}" ${cuda?`-c:v h264_nvenc -cq ${crf}`:`-c:v libx264 -crf ${crf}`} -c:a aac ${meta?'-map_metadata 0':'-map_metadata -1'} "${c.name}"`
-    ).join('\n\n');
-    showLog(log);
+    const jobs = getJobs(file.name, true);
+    if(!jobs) return toast('No segments defined');
+    showLog(jobs.map(j => [
+        ...j.runs.map((r, i) => (j.list && i === j.runs.length - 1 ? `printf "file '%s'\\n" ${j.parts.map(shq).join(' ')} > ${shq(j.list)}\n` : '')
+            + 'ffmpeg ' + r.args.map(shq).join(' ')),
+        ...(j.list ? [`rm ${[...j.parts, j.list].map(shq).join(' ')}`] : [])
+    ].join('\n')).join('\n\n'));
+}
+
+async function getFFmpeg(log) {
+    if(ffmpeg) return ffmpeg;
+    const { toBlobURL } = FFmpegUtil;
+    const ff = new FFmpegWASM.FFmpeg();
+    ff.on('log', ({message}) => message !== 'Aborted()' && log(message)); // ffmpeg.wasm prints this after every run
+    ff.on('progress', ({time}) => { prog.t = time / 1e6; status(); });
+    try {
+        await ff.load({
+            coreURL: await toBlobURL(`lib/ffmpeg-core.js`, 'text/javascript'),
+            wasmURL: await toBlobURL(`lib/ffmpeg-core.wasm`, 'application/wasm'),
+            workerURL: await toBlobURL(`lib/814.ffmpeg.js`, 'text/javascript')
+        });
+    } catch(e) {
+        ff.terminate();
+        if(location.protocol === 'file:') throw new Error(`${e.message}\nThe browser blocked loading lib/ffmpeg-core from a file:// page. `
+            + `Serve the folder instead:\n  python3 -m http.server 8080\nthen open http://localhost:8080`);
+        throw e;
+    }
+    return ffmpeg = ff;
+}
+
+// Status line below the log: ffmpeg prints nothing while it encodes.
+const prog = { t0: 0, rt0: 0, t: 0, dur: 0, label: '', enc: false };
+function status() {
+    if(!busy) return;
+    const p = prog.dur ? Math.min(1, Math.max(0, prog.t / prog.dur)) : 0, run = (Date.now() - prog.rt0) / 1000;
+    let s = prog.label + (prog.dur ? ` · ${mmss(p * prog.dur)} of ${mmss(prog.dur)} (${p*100|0}%)` : '')
+        + ` · ${mmss((Date.now() - prog.t0) / 1000)} elapsed`;
+    if(p > 0.02 && p < 1) s += ` · ~${mmss(run * (1 - p) / p)} left`;
+    if(prog.enc) s += '\nRe-encoding runs on one CPU thread and can take longer than the clip itself. Copy mode (⚙️) is much faster.';
+    $('log-st').innerText = s;
+    $('b-cut').innerText = prog.dur ? `${p*100|0}%` : 'Wait...';
 }
 
 async function proc() {
-    if(!file) return;
-    const cmds = getCmds(true);
-    if(!cmds) return toast('No segments defined');
-    
-    const btn = $('b-cut'); btn.disabled=true; btn.innerText='Wait...';
-    $('log-ov').style.display='flex';
-    const l = $('log-con'); l.innerText = "Initializing WASM...\n";
-    const log = s => { l.innerText+=s+'\n'; l.scrollTop=l.scrollHeight; };
+    if(!file || busy) return;
+    const jobs = getJobs('/in/' + file.name, false);
+    if(!jobs) return toast('No segments defined');
+
+    busy = true; stopped = false;
+    const btn = $('b-cut'); btn.disabled = true;
+    $('log-ov').style.display = 'flex'; $('stop-btn').style.display = 'flex';
+    const l = $('log-con'); l.innerText = '';
+    const log = s => { l.innerText += s + '\n'; l.scrollTop = l.scrollHeight; };
+    const quiet = async f => { try { await f(); } catch(e) {} };
+    Object.assign(prog, { t0: Date.now(), rt0: Date.now(), t: 0, dur: 0, label: 'Loading ffmpeg', enc: $('s-mode').value !== 'copy' });
+    if(!prog.enc && ($('s-rot').value != 0 || $('s-sc').value != 1)) log('Note: Rotation and Scale need Re-encode mode, ignored in Copy mode.');
+    status();
+    const tick = setInterval(status, 1000);
 
     try {
-        // FIXED: Extract util functions from global FFmpegUtil object
-        const { fetchFile, toBlobURL } = FFmpegUtil;
+        const ff = await getFFmpeg(log);
+        await quiet(() => ff.createDir('/in'));
+        await ff.mount('WORKERFS', { files: [file] }, '/in'); // reads the file on demand instead of copying it into memory
+        try {
+            for(const [i, j] of jobs.entries()) {
+                try {
+                    if(j.list) await ff.writeFile(j.list, listTxt(j));
+                    for(const r of j.runs) {
+                        Object.assign(prog, { label: `${j.out} (${i+1}/${jobs.length})`, dur: r.dur, t: 0, rt0: Date.now() });
+                        status();
+                        log('> ffmpeg ' + r.args.map(shq).join(' '));
+                        const rc = await ff.exec(r.args);
+                        if(rc !== 0) throw new Error(`ffmpeg exited with code ${rc}, see log above`);
+                    }
+                    download(await ff.readFile(j.out), j.out);
+                } finally {
+                    for(const f of [j.out, ...(j.parts || []), ...(j.list ? [j.list] : [])]) await quiet(() => ff.deleteFile(f));
+                }
+            }
+        } finally {
+            await quiet(() => ff.unmount('/in'));
+        }
+        log(`Done in ${mmss((Date.now() - prog.t0) / 1000)}. Check downloads.`);
+    } catch(e) { log(stopped ? 'Stopped.' : 'Error: ' + e.message); }
+    busy = false; clearInterval(tick);
+    $('log-st').innerText = ''; $('stop-btn').style.display = 'none';
+    btn.disabled = false; btn.innerText = '✂ Cut';
+}
 
-        if(!ffmpeg) {
-            const F = window.FFmpegWASM?.FFmpeg || window.FFmpeg;
-            ffmpeg = new F();
-            ffmpeg.on('log', ({message})=>log(message));
-            await ffmpeg.load({
-                coreURL: await toBlobURL(`lib/ffmpeg-core.js`, 'text/javascript'),
-                wasmURL: await toBlobURL(`lib/ffmpeg-core.wasm`, 'application/wasm'),
-                workerURL: await toBlobURL(`lib/814.ffmpeg.js`, 'text/javascript')
-            });
-        }
-        
-        log('Reading File...');
-        await ffmpeg.writeFile(file.name, await fetchFile(file));
-        
-        for(let c of cmds) {
-            log(`Processing ${c.name}...`);
-            await ffmpeg.exec([
-                '-i', file.name, '-filter_complex', c.filter,
-                '-map', c.map[0], '-map', c.map[1],
-                '-c:v', 'libx264', '-crf', $('s-crf').value, '-preset', 'ultrafast', '-c:a', 'aac',
-                $('s-meta').checked?'-map_metadata':'', $('s-meta').checked?'0':'-1',
-                c.name
-            ].filter(Boolean));
-            
-            const d = await ffmpeg.readFile(c.name);
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(new Blob([d.buffer], {type:'video/mp4'}));
-            a.download = c.name; a.click();
-        }
-        log('Done! Check downloads.');
-    } catch(e) { log('Error: '+e.message); }
-    btn.disabled=false; btn.innerText='✂ Cut';
+// Kills the ffmpeg worker; the next cut loads a fresh one.
+function stop() { if(ffmpeg) { stopped = true; ffmpeg.terminate(); ffmpeg = null; } }
+
+function download(d, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([d], {type: 'video/mp4'}));
+    a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 async function showHelp() {
