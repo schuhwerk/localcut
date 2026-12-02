@@ -93,6 +93,7 @@
         <button class="btn btn-icon need-file" id="b-play" onclick="togglePlay()" title="Play (Space)" aria-label="Play">▶</button>
         <span class="stat" id="tm" title="Playhead">0:00.0</span>
         <button class="btn btn-icon need-file" id="b-mute" onclick="vid.muted = !vid.muted" title="Mute" aria-label="Mute" aria-pressed="false">🔊</button>
+        <input type="range" class="need-file" id="vol" min="0" max="1" step="0.05" value="1" oninput="vid.volume = +this.value; vid.muted = false" title="Volume" aria-label="Volume">
         <button class="btn btn-icon" style="width:24px" onclick="spd(-0.25)" title="Slower" aria-label="Slower">-</button>
         <span class="stat" id="spdv" style="min-width:30px" title="Playback speed">1x</span>
         <button class="btn btn-icon" style="width:24px" onclick="spd(0.25)" title="Faster" aria-label="Faster">+</button>
@@ -107,14 +108,15 @@
         <input type="file" id="f-in" accept="video/*" hidden onchange="load(this.files[0])" aria-label="Video file">
         <p>Files never leave your device: ffmpeg runs in this browser.</p>
         <p><kbd>Space</kbd> play &middot; <kbd>I</kbd> <kbd>O</kbd> set In / Out &middot; <kbd>Enter</kbd> add segment<br>
-           <kbd>←</kbd> <kbd>→</kbd> 1 s (<kbd>Shift</kbd> 5 s) &middot; <kbd>,</kbd> <kbd>.</kbd> 1 frame</p>
+           <kbd>←</kbd> <kbd>→</kbd> 1 s (<kbd>Shift</kbd> 5 s) &middot; <kbd>,</kbd> <kbd>.</kbd> 1 frame<br>
+           Bar under the video: click to seek, drag a segment's edge to move its In / Out</p>
     </div>
     <video id="v" playsinline style="display:none" onclick="togglePlay()"></video>
     <div id="no-pic"></div>
 </div>
 
 <div id="tl" style="display:none" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0"
-     title="Click or drag to seek &middot; ← → 1 s (Shift 5 s) &middot; , . 1 frame"><div id="tl-segs"></div><i id="tl-ph"></i></div>
+     title="Click or drag to seek &middot; drag a segment's edge to move In / Out &middot; ← → 1 s (Shift 5 s) &middot; , . 1 frame"><div id="tl-segs"></div><i id="tl-ph"></i></div>
 
 <div id="editor">
     <div class="row-head">
@@ -208,7 +210,8 @@ function save() { if(file) localStorage.setItem(`lc_${file.name}_${file.size}`, 
 
 // PLAYER
 // The timeline #tl is the only scrubber (no native controls): press and drag seeks, pointer capture keeps
-// the drag going outside the bar. Play/pause and mute are buttons in the header.
+// the drag going outside the bar. Pressing near a segment's In/Out edge drags that edge instead (see grabAt).
+// Play/pause, mute and volume are in the header.
 const tl = $('tl');
 function showTime(t = vid.currentTime) {
     $('tm').innerText = fmt(t);
@@ -216,9 +219,34 @@ function showTime(t = vid.currentTime) {
     tl.setAttribute('aria-valuenow', t.toFixed(1)); tl.setAttribute('aria-valuetext', fmt(t));
 }
 vid.ontimeupdate = () => raf || showTime(); // while playing, tick() draws
-function scrub(e) { const r = tl.getBoundingClientRect(); vid.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * vid.duration; showTime(); }
-tl.onpointerdown = e => { tl.setPointerCapture(e.pointerId); scrub(e); };
-tl.onpointermove = e => { if(tl.hasPointerCapture(e.pointerId)) scrub(e); };
+let grab = null; // {i, f}: edge being dragged, f = 's' (In) or 'e' (Out) of segment i
+// Nearest In/Out edge within 8 px (16 px by touch) of the pointer, or null. The draft comes first, so it
+// wins over a saved segment at the same spot; a draft without Out has only its In edge.
+function grabAt(e) {
+    const r = tl.getBoundingClientRect();
+    let hit = null, best = e.pointerType === 'touch' ? 16 : 8;
+    for(const i of [-1, ...secs.keys()]) for(const f of 'se') {
+        const s = seg(i);
+        if(f === 'e' && num(s.e) <= num(s.s)) continue;
+        const d = Math.abs(e.clientX - r.left - num(s[f]) / vid.duration * r.width);
+        if(d < best) { best = d; hit = {i, f}; }
+    }
+    return hit;
+}
+// Seeks to the pointer; while an edge is grabbed, moves it there too (kept 0.1 s from the other edge).
+function scrub(e) {
+    const r = tl.getBoundingClientRect();
+    let t = +(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * vid.duration).toFixed(2);
+    if(grab) {
+        const s = seg(grab.i), {i, f} = grab;
+        if(f === 'e') t = Math.max(t, num(s.s) + 0.1); else if(num(s.e) > num(s.s)) t = Math.min(t, num(s.e) - 0.1);
+        s[f] = t; $(`t${f}${i}`).value = fmt(t); sync();
+    }
+    vid.currentTime = t; showTime();
+}
+tl.onpointerdown = e => { tl.setPointerCapture(e.pointerId); grab = grabAt(e); scrub(e); };
+tl.onpointermove = e => { if(tl.hasPointerCapture(e.pointerId)) scrub(e); else tl.style.cursor = grabAt(e) ? 'ew-resize' : ''; };
+tl.onlostpointercapture = () => { if(grab) { grab = null; save(); } };
 const togglePlay = () => vid.paused ? vid.play().catch(() => {}) : vid.pause(); // play() rejects without a source
 // While playing, the playhead is redrawn every frame. timeupdate fires only a few times a second and Firefox
 // advances currentTime only every ~40 ms, so the drawn time runs on the wall clock at the playback rate,
@@ -235,7 +263,11 @@ vid.onplay = vid.onpause = () => {
     const b = $('b-play'), k = vid.paused ? 'Play' : 'Pause';
     b.innerText = vid.paused ? '▶' : '⏸'; b.title = k + ' (Space)'; b.setAttribute('aria-label', k);
 };
-vid.onvolumechange = () => { $('b-mute').innerText = vid.muted ? '🔇' : '🔊'; $('b-mute').setAttribute('aria-pressed', vid.muted); };
+vid.onvolumechange = () => {
+    $('b-mute').innerText = vid.muted ? '🔇' : '🔊'; $('b-mute').setAttribute('aria-pressed', vid.muted);
+    $('vol').value = vid.volume; localStorage.setItem('lc_vol', vid.volume);
+};
+vid.volume = Math.min(1, num(localStorage.getItem('lc_vol') ?? 1));
 function spd(d) { vid.playbackRate = Math.max(0.25, vid.playbackRate+d); $('spdv').innerText = vid.playbackRate+'x'; }
 
 // Browsers without a decoder for the video track (e.g. HEVC/H.265 in Chrome on Linux) play only the audio
@@ -255,12 +287,15 @@ function render() {
     sync();
 }
 
-// Updates durations, output preview, Cut button and timeline without rebuilding the inputs (keeps focus).
+// Updates durations, output file names, output preview, Cut button and timeline without rebuilding the inputs (keeps focus).
 function sync() {
-    const all = [...secs, draft], g = groups();
-    document.querySelectorAll('#lst .dur').forEach((el, i) => {
+    const all = [...secs, draft], g = groups(), {base, ext} = outParts();
+    document.querySelectorAll('#lst .row').forEach((el, i) => {
         const d = num(all[i].e) - num(all[i].s);
-        el.innerText = d > 0 ? fmt(d) : '';
+        el.querySelector('.dur').innerText = d > 0 ? fmt(d) : '';
+        el.querySelector('.fn-base').innerText = base;
+        el.querySelector('.fn-ext').innerText = ext;
+        el.querySelector('.fn').title = `Output file cut_${base}_${safeName(String(all[i].n || (all[i] === draft ? 'draft' : 'cut')))}${ext}: segments with the same name are joined into one file`;
     });
     $('out').innerText = $('out').title = g.length ? `→ ${plural(g.length, 'file')}: ` + g.map(([n, ss]) =>
         `${n} (${fmt(ss.reduce((a, s) => a + s.e - s.s, 0))}${ss.length > 1 ? ', ' + plural(ss.length, 'segment') : ''})`).join(', ') : '';
@@ -278,11 +313,11 @@ function row(i, d) {
         ${btn('t-play', `vid.currentTime=num(${ref}.${f});vid.play()`, `Play from ${k}`, '▶')}
     </div>`;
     return `<div class="row${isD ? ' draft' : ''}" role="group" aria-label="${lbl}">
-        ${isD ? '<div class="hint">New: I = In, O = Out, Enter = add</div>' : ''}
+        ${isD ? '<div class="hint">New: I / O = In / Out (or drag its green edges), Enter = add</div>' : ''}
         ${grp('s', 'In')} ${grp('e', 'Out')}
         <span class="dur" title="Duration"></span>
-        <input class="name-in" value="${esc(d.n)}" oninput="${ref}.n=this.value;save();sync()" placeholder="Name"
-            title="Output file name: segments with the same name are joined into one file" aria-label="${lbl} name">
+        <label class="fn"><span class="fn-pre">cut_<span class="fn-base"></span>_</span><input class="name-in" value="${esc(d.n)}"
+            oninput="${ref}.n=this.value;save();sync()" placeholder="name" aria-label="${lbl} name"><span class="fn-ext"></span></label>
         ${isD ? btn('act-btn add', 'add()', 'Add (Enter)', '＋') : btn('act-btn del', `secs.splice(${i},1);save();render()`, 'Delete', '×')}
     </div>`;
 }
@@ -316,6 +351,7 @@ function setMode(m) {
     $('s-mode').value = m;
     for(const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.m === m);
     $('s-enc').disabled = m === 'copy';
+    sync(); // the output extension depends on the mode
 }
 setMode($('s-mode').value);
 
@@ -360,7 +396,12 @@ function getSegs() {
 // [name, segments] per output file: segments with the same name are joined.
 function groups() { const g = {}; for(const s of getSegs()) (g[s.n] ??= []).push(s); return Object.entries(g); }
 
-const safeName = n => n.replace(/[\\/:*?"'<>|]+/g, '_');
+function safeName(n) { return n.replace(/[\\/:*?"'<>|]+/g, '_'); } // hoisted: setMode() -> sync() runs at startup
+// Output files are cut_<base>_<name><ext>: Copy keeps the input's extension, Re-encode writes .mp4.
+function outParts() {
+    const name = file ? file.name : '', m = name.match(/\.\w+$/);
+    return { base: safeName(name.replace(/\.[^.]*$/, '')), ext: $('s-mode').value === 'copy' && m ? m[0] : '.mp4' };
+}
 const shq = a => /^[\w@%+=:,.\/-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`;
 
 // One job per output name; its runs are ffmpeg calls ({args, dur}) and the last one writes job.out.
@@ -372,8 +413,7 @@ function getJobs(inp, native, px) {
 
     const copy = $('s-mode').value === 'copy', meta = $('s-meta').checked;
     const crf = $('s-crf').value, rot = $('s-rot').value, scale = $('s-sc').value;
-    const base = safeName(file.name.replace(/\.[^.]*$/, ''));
-    const ext = copy && /\.\w+$/.test(file.name) ? file.name.match(/\.\w+$/)[0] : '.mp4';
+    const {base, ext} = outParts();
     const venc = !native ? ['-c:v','libx264','-crf',crf,'-preset','ultrafast']
                : $('s-cuda').checked ? ['-c:v','h264_nvenc','-cq',crf] : ['-c:v','libx264','-crf',crf];
     // -ss before -i seeks to the keyframe before In instead of decoding from the start of the file.

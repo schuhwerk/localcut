@@ -12,8 +12,8 @@ A browser-based video snipping tool powered by FFmpeg WASM.
 1. **Cut Video**:
    - Drag & drop a video file.
    - Mark In and Out with the `I` and `O` keys or the "In" / "Out" buttons of the dashed "New" row, or type the times (`m:ss.s` or seconds).
-   - Press `Enter` (or ＋) to add the segment. The bar under the video shows the segments and the playhead; click or drag it to seek. Play/pause (or click the video) and mute are next to the time at the top.
-   - **Naming**: Segments with the **same name** are merged into one file. Different names create separate files. The line above the list shows the resulting files.
+   - Press `Enter` (or ＋) to add the segment. The bar under the video shows the segments (the New one with green edges) and the playhead; click or drag it to seek. Drag a segment's edge on the bar to move its In or Out; the video follows. Play/pause (or click the video), mute and volume are next to the time at the top.
+   - **Naming**: the name field is part of the output file name (`cut_<video>_<name>.<ext>`). Segments with the **same name** are merged into one file; different names create separate files. The line above the list shows the resulting files.
    - Click "✂ Cut" to process and download.
 
 2. **Mode** (Copy | Re-encode, next to "✂ Cut"; more options in Settings ⚙️):

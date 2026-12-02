@@ -74,6 +74,43 @@ test('player: play, mute, drag the timeline', async ({ page }) => {
     await page.mouse.up();
     await expect.poll(() => page.evaluate(() => vid.currentTime)).toBeCloseTo(6, 0);
     await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:0[56]\./);
+
+    await page.getByRole('slider', { name: 'Volume' }).fill('0.5');
+    expect(await page.evaluate(() => [vid.volume, vid.muted, localStorage.getItem('lc_vol')])).toEqual([0.5, false, '0.5']);
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => vid.volume)).toBe(0.5);
+});
+
+// Pressing near an In/Out edge on the timeline drags it (the video follows); elsewhere it seeks.
+test('timeline: drag In/Out edges', async ({ page }) => {
+    await page.setInputFiles('#f-in', SAMPLE);
+    await page.evaluate(() => { secs = [{ s: 2, e: 4, n: 'a' }]; draft = { s: 0, e: 0, n: '2' }; render(); });
+    const box = await page.getByRole('slider', { name: 'Playhead' }).boundingBox();
+    const dur = await page.evaluate(() => vid.duration), y = box.y + box.height / 2;
+    const x = t => box.x + Math.min(t / dur * box.width, box.width - 1);
+    const drag = async (from, to) => {
+        await page.mouse.move(x(from), y); await page.mouse.down();
+        await page.mouse.move(x(to), y, { steps: 4 }); await page.mouse.up();
+    };
+    const state = () => page.evaluate(() => [secs[0].s, secs[0].e, draft.s, vid.currentTime]);
+
+    await drag(4, 6); // Out of segment 1
+    expect((await state()).map(Math.round)).toEqual([2, 6, 0, 6]);
+    await expect(page.getByRole('textbox', { name: 'Segment 1 Out' })).toHaveValue(/^0:0[56]\./);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem(`lc_${file.name}_${file.size}`)).secs[0].e)).toBeCloseTo(6, 0);
+
+    await drag(2, 9); // In stops 0.1 s before Out
+    const [s, e] = await state();
+    expect(e - s).toBeCloseTo(0.1, 5);
+
+    await drag(0, 9); // draft In (no Out yet)
+    expect(Math.round((await state())[2])).toBe(9);
+
+    const before = await state();
+    await page.mouse.click(x(dur / 2 + 1.5), y); // away from edges: seeks only
+    const after = await state();
+    expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
+    expect(after[3]).toBeCloseTo(dur / 2 + 1.5, 0);
 });
 
 for(const [name, mode, mt] of [['copy', 'copy', false], ['re-encode', 'enc', false], ['re-encode multi-thread', 'enc', true]]) {

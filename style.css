@@ -19,6 +19,8 @@
     .fname { color: #e4e4e7; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; min-width: 0; }
     body:not(.has-file) .need-file { display: none; }
     @media (max-width: 480px) { .hud { gap: 4px; padding-left: 8px; padding-right: 8px; } .hud .btn-icon { width: 28px; } }
+    #vol { width: 64px; accent-color: var(--acc); margin: 0 4px; cursor: pointer; }
+    @media (max-width: 480px) { #vol { display: none; } } /* phones: hardware volume (iOS ignores video.volume) */
     .stat { font-family: monospace; color: var(--acc); min-width: 45px; text-align: center; font-size: 12px; flex-shrink: 0; }
 
     /* VIDEO PLAYER */
@@ -32,10 +34,10 @@
     #empty .warn { max-width: min(480px, 90vw); padding: 8px 12px; border: 1px solid #92400e; border-radius: 6px; background: rgba(251,191,36,0.08); color: #fbbf24; line-height: 1.5; text-align: left; white-space: pre-wrap; }
     kbd { font: 11px monospace; color: #a1a1aa; border: 1px solid var(--brd); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
 
-    /* TIMELINE: segments, draft (green edges = In/Out) and playhead */
-    #tl { position: relative; height: 20px; flex-shrink: 0; background: var(--pnl); border-top: 1px solid var(--brd); cursor: pointer; overflow: hidden; touch-action: none; }
+    /* TIMELINE: segments, draft (green edges = In/Out) and playhead; segment edges are drag handles */
+    #tl { position: relative; height: 28px; flex-shrink: 0; background: var(--pnl); border-top: 1px solid var(--brd); cursor: pointer; overflow: hidden; touch-action: none; }
     #tl-segs > div, #tl-ph { position: absolute; top: 0; bottom: 0; }
-    .tl-seg { background: rgba(59,130,246,0.55); box-shadow: inset 1px 0 var(--bg); }
+    .tl-seg { background: rgba(59,130,246,0.45); border: 0 solid #93c5fd; border-width: 0 2px; margin-left: -1px; }
     .tl-dft { background: rgba(74,222,128,0.15); border: 0 solid #4ade80; border-width: 0 2px; margin-left: -1px; }
     #tl-ph { width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
 
@@ -53,7 +55,7 @@
     .list { flex: 1; overflow-y: auto; min-height: 0; padding: 8px; gap: 6px; display: flex; flex-direction: column; }
 
     /* SEGMENTS */
-    .row { background: var(--pnl); padding: 4px; border-radius: 6px; display: flex; flex-direction: row; flex-wrap: nowrap; gap: 4px; align-items: center; overflow: hidden; }
+    .row { width: 100%; max-width: 720px; background: var(--pnl); padding: 4px; border-radius: 6px; display: flex; flex-direction: row; flex-wrap: nowrap; gap: 4px; align-items: center; overflow: hidden; }
     .row.draft { flex-wrap: wrap; border: 1px dashed #333; background: rgba(59,130,246,0.05); }
     .hint { flex-basis: 100%; padding: 0 2px; font-size: 11px; color: #71717a; }
 
@@ -67,7 +69,13 @@
     @keyframes flash { from { background: var(--acc); color: #fff; } }
     .dur { font: 11px monospace; color: #71717a; min-width: 42px; text-align: right; flex-shrink: 0; }
 
-    .name-in { background: #121214; border: 1px solid var(--brd); color: #fff; padding: 0 6px; border-radius: 4px; height: 30px; flex: 3 1 0; min-width: 40px; font-size: 12px; width: 0; }
+    /* Name field framed by the output file name: cut_<base>_[name].ext */
+    .fn { display: flex; align-items: center; background: #121214; border: 1px solid var(--brd); border-radius: 4px; height: 30px; flex: 3 1 0; min-width: 0; padding: 0 6px; font: 11px monospace; color: #71717a; cursor: text; overflow: hidden; }
+    .fn:focus-within { border-color: var(--acc); }
+    .fn-pre, .fn-ext { flex-shrink: 0; white-space: nowrap; }
+    .fn-base { display: inline-block; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+    @media (max-width: 480px) { .fn-pre { display: none; } .fn { padding: 0 4px; min-width: 56px; } } /* phones: [name].mp4 */
+    .name-in { background: transparent; border: none; color: #fff; padding: 0 2px; height: 100%; flex: 1; min-width: 2ch; width: 0; font: 12px -apple-system, sans-serif; }
     .act-btn { width: 30px; height: 30px; border-radius: 4px; border: none; cursor: pointer; color: #fff; flex-shrink: 0; display:grid; place-items:center;}
     .add { background: var(--grn); } .del { background: transparent; color:#666; } .del:hover { background: var(--red); color:#fff; }
 
