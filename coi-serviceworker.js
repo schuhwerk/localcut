@@ -1,5 +1,5 @@
 /*! coi-serviceworker v0.1.7 - Modified for PWA Caching */
-const CACHE_NAME = 'localcut-2026-12-02-v3';
+const CACHE_NAME = 'localcut-2026-12-02-v4';
 const ASSETS = [
   './',
   'index.html',
@@ -186,15 +186,17 @@ if (typeof window === 'undefined') {
             return;
         }
 
+        // Reload once the worker controls the page. A page loaded while the worker still installs
+        // (precaching takes a while) stays uncontrolled until clients.claim() and is never isolated.
+        n.serviceWorker.addEventListener("controllerchange", () => {
+            !coi.quiet && console.log("Reloading page to make use of COOP/COEP Service Worker.");
+            window.sessionStorage.setItem("coiReloadedBySelf", "controllerchange");
+            coi.doReload();
+        }, { once: true });
+
         n.serviceWorker.register(window.document.currentScript.src).then(
             (registration) => {
                 !coi.quiet && console.log("COOP/COEP Service Worker registered", registration.scope);
-
-                registration.addEventListener("updatefound", () => {
-                    !coi.quiet && console.log("Reloading page to make use of updated COOP/COEP Service Worker.");
-                    window.sessionStorage.setItem("coiReloadedBySelf", "updatefound");
-                    coi.doReload();
-                });
 
                 // If the registration is active, but it's not controlling the page
                 if (registration.active && !n.serviceWorker.controller) {

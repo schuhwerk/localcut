@@ -6,7 +6,7 @@
 <title>LocalCut</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="app-version" content="2026-12-02-v3">
+<meta name="app-version" content="2026-12-02-v4">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="manifest" href="manifest.json">
 <script src="coi-serviceworker.js"></script>
@@ -317,6 +317,7 @@ async function getFFmpeg(log, mt = false) {
             + `Serve the folder instead:\n  python3 -m http.server 8080\nthen open http://localhost:8080`);
         throw e;
     }
+    ff.mt = mt;
     return ffmpeg = ff;
 }
 

@@ -48,4 +48,14 @@ python3 -m http.server 8080
 # Then open http://localhost:8080
 ```
 
+## Tests
+
+Browser tests in `tests/` (Playwright, Chromium and Firefox) cut a generated sample video in Copy, Re-encode and Multi-thread mode and check the outputs' durations; another test renders the help page. They need `ffmpeg`, `ffprobe` and `python3` on the PATH:
+```bash
+cd tests
+npm ci
+npx playwright install chromium firefox   # once, if the browsers for this Playwright version are missing
+npx playwright test
+```
+
 `coi-serviceworker.js` caches the app for offline use (PWA) and sets COOP/COEP headers on static hosts such as GitHub Pages. Bump `CACHE_NAME` there (and `app-version` in `index.html`) on every release, or installed copies keep the old files.
