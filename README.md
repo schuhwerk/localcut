@@ -19,6 +19,7 @@ A browser-based video snipping tool powered by FFmpeg WASM.
 2. **Mode** (Settings ⚙️):
    - **Copy** (default): no re-encoding, lossless, takes seconds. A cut starts at the keyframe before In (on phone videos up to about 1 s early).
    - **Re-encode**: frame-exact cuts, applies Rotation and Scale. Runs on one CPU thread, so a 1080p clip can take longer than its own duration. The status line below the log shows progress; "Stop" cancels.
+   - **Multi-thread** (experimental, Re-encode only): loads a second ffmpeg core (32 MB, cached after first use) that runs on up to 8 threads: about 2× faster on 4 cores, 6× on 8 or more. Needs a cross-origin isolated page (https or localhost; the service worker sets this up, possibly after one reload). Its memory is fixed at 1 GB, so outputs merged from many segments (more than 16 at 1080p, 4 at 4K) fall back to one thread.
 
 3. **Export Command**:
    - Click "Cmd" to generate FFmpeg commands for local execution.

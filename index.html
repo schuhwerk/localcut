@@ -6,7 +6,7 @@
 <title>LocalCut</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="app-version" content="2026-12-02-v1">
+<meta name="app-version" content="2026-12-02-v2">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="manifest" href="manifest.json">
 <script src="coi-serviceworker.js"></script>
@@ -46,6 +46,10 @@
         <div class="set-row">
             <div><label>Mode</label><small>Copy: fast, lossless, starts at the keyframe before In<br>Re-encode: exact cuts, slow</small></div>
             <select id="s-mode"><option value="copy">Copy</option><option value="enc">Re-encode</option></select>
+        </div>
+        <div class="set-row">
+            <div><label>Multi-thread</label><small>Re-encode only, experimental: several times faster, loads a second 32 MB ffmpeg core</small></div>
+            <input type="checkbox" id="s-mt">
         </div>
         <div class="set-row">
             <div><label>Quality (CRF)</label><small>Re-encode only. 18=High, 23=Default, 28=Low</small></div>
@@ -240,8 +244,8 @@ const shq = a => /^[\w@%+=:,.\/-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `
 
 // One job per output name; its runs are ffmpeg calls ({args, dur}) and the last one writes job.out.
 // Copy mode with several segments under one name cuts each into a part file and joins the parts
-// with the concat demuxer (job.list).
-function getJobs(inp, native) {
+// with the concat demuxer (job.list). px: video width*height; set when re-encoding with lib/mt, see mtThreads.
+function getJobs(inp, native, px) {
     const segs = getSegs();
     if(!segs.length) return null;
     const grps = {}; segs.forEach(s => (grps[s.n] = grps[s.n]||[]).push(s));
@@ -266,8 +270,10 @@ function getJobs(inp, native) {
             if(scale != 1) vf.push(`scale=iw*${scale}:-2`);
             if(rot == 90) vf.push("transpose=1"); else if(rot==180) vf.push("transpose=2,transpose=2"); else if(rot==270) vf.push("transpose=2");
             f += `;[v]${vf.join(',') || 'null'}[outv]`;
-            return { out, runs: [{ dur, args: [...g.flatMap(seek), '-filter_complex', f, '-map','[outv]', '-map','[a]',
-                ...venc, '-fps_mode','vfr', '-c:a','aac', '-map_metadata', meta ? '0' : '-1', out] }] };
+            const t = px && mtThreads(g.length, px * Math.max(1, scale) ** 2);
+            const dec = t ? ['-threads', String(t.dec)] : [], encT = t ? ['-threads', String(t.enc), '-filter_complex_threads', '1'] : [];
+            return { out, mt: !!t, runs: [{ dur, args: [...g.flatMap(s => [...dec, ...seek(s)]), '-filter_complex', f, '-map','[outv]', '-map','[a]',
+                ...encT, ...venc, '-fps_mode','vfr', '-c:a','aac', '-map_metadata', meta ? '0' : '-1', out] }] };
         }
         if(g.length === 1) return { out, runs: [cut(g[0], out)] };
         const parts = g.map((_, i) => `${out.slice(0, -ext.length)}.part${i}${ext}`), list = `${out}.txt`;
@@ -288,17 +294,22 @@ function genCmd() {
     ].join('\n')).join('\n\n'));
 }
 
-async function getFFmpeg(log) {
-    if(ffmpeg) return ffmpeg;
+// mt: load the multi-thread core (lib/mt, needs crossOriginIsolated) instead of the single-thread one.
+// Only one core is loaded at a time; asking for the other one replaces it.
+let logTap = null; // when set, ffmpeg log lines go into this array instead of the log
+async function getFFmpeg(log, mt = false) {
+    if(ffmpeg && ffmpeg.mt === mt) return ffmpeg;
+    if(ffmpeg) { ffmpeg.terminate(); ffmpeg = null; }
     const { toBlobURL } = FFmpegUtil;
     const ff = new FFmpegWASM.FFmpeg();
-    ff.on('log', ({message}) => message !== 'Aborted()' && log(message)); // ffmpeg.wasm prints this after every run
+    ff.on('log', ({message}) => logTap ? logTap.push(message) : message !== 'Aborted()' && log(message)); // ffmpeg.wasm prints this after every run
     ff.on('progress', ({time}) => { prog.t = time / 1e6; status(); });
+    const dir = mt ? 'lib/mt' : 'lib';
     try {
         await ff.load({
-            coreURL: await toBlobURL(`lib/ffmpeg-core.js`, 'text/javascript'),
-            wasmURL: await toBlobURL(`lib/ffmpeg-core.wasm`, 'application/wasm'),
-            workerURL: await toBlobURL(`lib/814.ffmpeg.js`, 'text/javascript')
+            coreURL: await toBlobURL(`${dir}/ffmpeg-core.js`, 'text/javascript'),
+            wasmURL: await toBlobURL(`${dir}/ffmpeg-core.wasm`, 'application/wasm'),
+            ...(mt ? { workerURL: await toBlobURL(`${dir}/ffmpeg-core.worker.js`, 'text/javascript') } : {})
         });
     } catch(e) {
         ff.terminate();
@@ -309,22 +320,43 @@ async function getFFmpeg(log) {
     return ffmpeg = ff;
 }
 
+// lib/mt has a fixed pool of 32 threads and a fixed 1 GB heap: ffmpeg hangs when it asks for more threads
+// and aborts or hangs when it runs out of memory. ffmpeg opens all inputs of a merged output at once and
+// buffers their decoded frames, so memory grows with segments × pixels. Measured with 15 s clips:
+// 16×1080p or 4×4K fit, 24×1080p or 6×4K don't; more than 8 encoder threads hang.
+// Returns thread counts for n segments of px pixels, or null when the job needs the single-thread core.
+function mtThreads(n, px) {
+    if(n > 16 || n * px > 34e6) return null;
+    const cpu = navigator.hardwareConcurrency || 4;
+    return { enc: Math.min(8, cpu), dec: Math.max(1, Math.min(8, cpu, Math.floor(16 / n) - 1, Math.floor(40e6 / (n * px)))) };
+}
+
+// Width × height of the first video stream, from ffmpeg's input summary (assumes 4K if none is found).
+async function probePx(ff, inp) {
+    const lines = logTap = [];
+    try { await ff.exec(['-hide_banner', '-i', inp]); } finally { logTap = null; }
+    const m = lines.join('\n').match(/Video: .*?\b(\d{2,5})x(\d{2,5})\b/);
+    return m ? m[1] * m[2] : 3840 * 2160;
+}
+
 // Status line below the log: ffmpeg prints nothing while it encodes.
-const prog = { t0: 0, rt0: 0, t: 0, dur: 0, label: '', enc: false };
+const prog = { t0: 0, rt0: 0, t: 0, dur: 0, label: '', enc: false, mt: false };
 function status() {
     if(!busy) return;
     const p = prog.dur ? Math.min(1, Math.max(0, prog.t / prog.dur)) : 0, run = (Date.now() - prog.rt0) / 1000;
     let s = prog.label + (prog.dur ? ` · ${mmss(p * prog.dur)} of ${mmss(prog.dur)} (${p*100|0}%)` : '')
         + ` · ${mmss((Date.now() - prog.t0) / 1000)} elapsed`;
     if(p > 0.02 && p < 1) s += ` · ~${mmss(run * (1 - p) / p)} left`;
-    if(prog.enc) s += '\nRe-encoding runs on one CPU thread and can take longer than the clip itself. Copy mode (⚙️) is much faster.';
+    if(prog.enc && !prog.mt) s += '\nRe-encoding runs on one CPU thread and can take longer than the clip itself. '
+        + 'Copy mode (⚙️) is much faster, Multi-thread several times faster.';
     $('log-st').innerText = s;
     $('b-cut').innerText = prog.dur ? `${p*100|0}%` : 'Wait...';
 }
 
 async function proc() {
     if(!file || busy) return;
-    const jobs = getJobs('/in/' + file.name, false);
+    const inp = '/in/' + file.name;
+    let jobs = getJobs(inp, false);
     if(!jobs) return toast('No segments defined');
 
     busy = true; stopped = false;
@@ -333,17 +365,30 @@ async function proc() {
     const l = $('log-con'); l.innerText = '';
     const log = s => { l.innerText += s + '\n'; l.scrollTop = l.scrollHeight; };
     const quiet = async f => { try { await f(); } catch(e) {} };
-    Object.assign(prog, { t0: Date.now(), rt0: Date.now(), t: 0, dur: 0, label: 'Loading ffmpeg', enc: $('s-mode').value !== 'copy' });
+    Object.assign(prog, { t0: Date.now(), rt0: Date.now(), t: 0, dur: 0, label: 'Loading ffmpeg', enc: $('s-mode').value !== 'copy', mt: false });
     if(!prog.enc && ($('s-rot').value != 0 || $('s-sc').value != 1)) log('Note: Rotation and Scale need Re-encode mode, ignored in Copy mode.');
     status();
     const tick = setInterval(status, 1000);
+    // Loads the core and mounts the input file; WORKERFS reads it on demand instead of copying it into memory.
+    const use = async mt => {
+        const ff = await getFFmpeg(log, mt);
+        if(!ff.mounted) { await quiet(() => ff.createDir('/in')); await ff.mount('WORKERFS', { files: [file] }, '/in'); ff.mounted = true; }
+        return ff;
+    };
 
     try {
-        const ff = await getFFmpeg(log);
-        await quiet(() => ff.createDir('/in'));
-        await ff.mount('WORKERFS', { files: [file] }, '/in'); // reads the file on demand instead of copying it into memory
+        let px = 0;
         try {
+            if(prog.enc && $('s-mt').checked) {
+                if(!crossOriginIsolated) log('Multi-thread needs a cross-origin isolated page (served over https or from localhost; reload once). Using one thread.');
+                else try {
+                    jobs = getJobs(inp, false, px = await probePx(await use(true), inp));
+                } catch(e) { if(stopped) throw e; log(`Multi-thread core failed (${e.message}). Using one thread.`); }
+            }
             for(const [i, j] of jobs.entries()) {
+                if(px && !j.mt) log(`${j.out}: too many segments or pixels for Multi-thread, using one thread.`);
+                const ff = await use(!!j.mt);
+                prog.mt = !!j.mt;
                 try {
                     if(j.list) await ff.writeFile(j.list, listTxt(j));
                     for(const r of j.runs) {
@@ -359,7 +404,7 @@ async function proc() {
                 }
             }
         } finally {
-            await quiet(() => ff.unmount('/in'));
+            if(ffmpeg && ffmpeg.mounted) { const ff = ffmpeg; ff.mounted = false; await quiet(() => ff.unmount('/in')); }
         }
         log(`Done in ${mmss((Date.now() - prog.t0) / 1000)}. Check downloads.`);
     } catch(e) { log(stopped ? 'Stopped.' : 'Error: ' + e.message); }

@@ -1,5 +1,5 @@
 /*! coi-serviceworker v0.1.7 - Modified for PWA Caching */
-const CACHE_NAME = 'localcut-2026-12-02-v1';
+const CACHE_NAME = 'localcut-2026-12-02-v2';
 const ASSETS = [
   './',
   'index.html',
@@ -14,6 +14,7 @@ const ASSETS = [
   'lib/ffmpeg-core.wasm',
   'lib/814.ffmpeg.js'
 ];
+// lib/mt (the multi-thread core, opt-in) is not precached; the fetch handler caches it on first use.
 
 let coepCredentialless = false;
 
