@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { pathToFileURL } from 'node:url';
 import { SAMPLE, duration, openApp, cut } from './helpers.js';
 
 // Segments are merged by name: "a" joins two segments (exercises the concat paths), "b" is one.
@@ -19,6 +20,60 @@ test('help renders the README', async ({ page }) => {
     await page.evaluate(() => showHelp());
     await expect(page.locator('#md-con h2').first()).toBeVisible();
     await expect(page.locator('#md-con')).toContainText('Serve Locally');
+});
+
+test('file:// page shows how to serve the folder', async ({ page }) => {
+    await page.goto(pathToFileURL(new URL('../index.html', import.meta.url).pathname).href);
+    await expect(page.getByRole('alert')).toContainText('python3 -m http.server');
+});
+
+// Drives the editor by accessible names and keys, the way a screen reader or browser agent would.
+test('editor: segments, preview, mode, clear', async ({ page }) => {
+    await page.setInputFiles('#f-in', SAMPLE);
+    await page.getByRole('textbox', { name: 'New segment In' }).fill('1');
+    await page.getByRole('textbox', { name: 'New segment Out' }).fill('0:04.5');
+    await page.getByRole('textbox', { name: 'New segment Out' }).press('Enter');
+    await expect(page.getByRole('textbox', { name: 'Segment 1 Out' })).toHaveValue('0:04.5');
+
+    await page.evaluate(() => { document.activeElement.blur(); vid.currentTime = 6; });
+    await expect.poll(() => page.evaluate(() => vid.currentTime)).toBe(6);
+    await page.keyboard.press('i');
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect.poll(() => page.evaluate(() => vid.currentTime)).toBe(11);
+    await page.keyboard.press('o');
+    await page.getByRole('textbox', { name: 'New segment name' }).fill('1');
+    await expect(page.locator('#out')).toHaveText('→ 1 file: 1 (0:08.5, 2 segments)');
+    await expect(page.getByRole('button', { name: '✂ Cut 1 file' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Re-encode' }).click();
+    expect(await page.evaluate(() => [$('s-mode').value, $('s-mt').matches(':disabled')])).toEqual(['enc', false]);
+    await page.getByRole('button', { name: 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => [$('s-mode').value, $('s-mt').matches(':disabled')])).toEqual(['copy', true]);
+
+    await page.getByRole('button', { name: 'Clear' }).click();
+    await page.getByRole('button', { name: 'Delete 1 segment?' }).click();
+    await expect(page.locator('#lst .row')).toHaveCount(1);
+    await expect(page.locator('#b-clear')).toHaveText('Clear');
+    expect(await page.evaluate(() => [parseT('1:05.3'), parseT('65,3'), parseT('1:02:03'), fmt(59.97)])).toEqual([65.3, 65.3, 3723, '1:00.0']);
+});
+
+// The timeline is the only scrubber (no native controls); play and mute are header buttons.
+test('player: play, mute, drag the timeline', async ({ page }) => {
+    await page.setInputFiles('#f-in', SAMPLE);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: 'Mute' }).click();
+    await expect(page.getByRole('button', { name: 'Mute' })).toHaveAttribute('aria-pressed', 'true');
+
+    const box = await page.getByRole('slider', { name: 'Playhead' }).boundingBox();
+    await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 4 });
+    await expect.poll(() => page.evaluate(() => vid.currentTime)).toBeCloseTo(12, 0);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => vid.currentTime)).toBeCloseTo(6, 0);
+    await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:0[56]\./);
 });
 
 for(const [name, mode, mt] of [['copy', 'copy', false], ['re-encode', 'enc', false], ['re-encode multi-thread', 'enc', true]]) {

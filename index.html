@@ -6,7 +6,7 @@
 <title>LocalCut</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="app-version" content="2026-12-02-v4">
+<meta name="app-version" content="2026-12-02-v5">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="manifest" href="manifest.json">
 <script src="coi-serviceworker.js"></script>
@@ -18,7 +18,7 @@
 <body>
 
 <div id="drop" class="overlay"><h1>Drop File</h1></div>
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <div id="update-toast" style="display:none; position: fixed; bottom: 20px; right: 20px; background: var(--pnl); border: 1px solid var(--brd); padding: 15px; border-radius: 8px; z-index: 200; box-shadow: 0 10px 25px rgba(0,0,0,0.5); flex-direction: column; gap: 10px;">
     <span style="color: #fff; font-weight: 500;">Update Available</span>
     <div class="f-row">
@@ -28,88 +28,107 @@
 </div>
 
 <div id="log-ov" class="overlay">
-    <div class="modal">
-        <h3>Processing Output</h3>
+    <div class="modal" role="dialog" aria-labelledby="log-h">
+        <h3 id="log-h"></h3>
         <div id="log-con"></div>
         <div id="log-st"></div>
         <div class="f-row" style="justify-content:flex-end">
             <button class="btn" id="stop-btn" onclick="stop()" style="display:none">Stop</button>
             <button class="btn" onclick="$('log-ov').style.display='none'">Close</button>
-            <button class="btn btn-p" id="cp-btn" onclick="copyLog()">Copy Log</button>
+            <button class="btn btn-p" id="cp-btn" onclick="copyLog()">Copy</button>
         </div>
     </div>
 </div>
 
 <div id="sets-ov" class="overlay" onclick="if(event.target===this)this.style.display='none'">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-label="Settings">
         <h3>Settings</h3>
         <div class="set-row">
-            <div><label>Mode</label><small>Copy: fast, lossless, starts at the keyframe before In<br>Re-encode: exact cuts, slow</small></div>
-            <select id="s-mode"><option value="copy">Copy</option><option value="enc">Re-encode</option></select>
+            <div><label for="s-mode">Mode</label><small>Copy: fast, lossless, starts at the keyframe before In<br>Re-encode: exact cuts, slow</small></div>
+            <select id="s-mode" onchange="setMode(this.value)"><option value="copy">Copy</option><option value="enc">Re-encode</option></select>
         </div>
-        <div class="set-row">
-            <div><label>Multi-thread</label><small>Re-encode only, experimental: several times faster, loads a second 32 MB ffmpeg core</small></div>
-            <input type="checkbox" id="s-mt">
-        </div>
-        <div class="set-row">
-            <div><label>Quality (CRF)</label><small>Re-encode only. 18=High, 23=Default, 28=Low</small></div>
-            <input type="number" id="s-crf" value="23" style="width:60px">
-        </div>
-        <div class="set-row">
-            <div><label>Rotation</label><small>Re-encode only</small></div>
-            <select id="s-rot"><option value="0">0°</option><option value="90">90° CW</option><option value="180">180°</option><option value="270">90° CCW</option></select>
-        </div>
-        <div class="set-row">
-            <div><label>Scale (1.0 = 100%)</label><small>Re-encode only</small></div>
-            <input type="number" id="s-sc" value="1.0" step="0.1" style="width:60px">
-        </div>
-        <div class="set-row"><label>Keep Metadata</label><input type="checkbox" id="s-meta" checked></div>
-        <div class="set-row"><label>CUDA Command</label><input type="checkbox" id="s-cuda"></div>
+        <div class="set-row"><label for="s-meta">Keep Metadata</label><input type="checkbox" id="s-meta" checked></div>
+        <fieldset id="s-enc">
+            <legend>Re-encode only</legend>
+            <div class="set-row">
+                <div><label for="s-mt">Multi-thread</label><small>Experimental: several times faster, loads a second 32 MB ffmpeg core</small></div>
+                <input type="checkbox" id="s-mt">
+            </div>
+            <div class="set-row">
+                <div><label for="s-crf">Quality (CRF)</label><small>18=High, 23=Default, 28=Low</small></div>
+                <input type="number" id="s-crf" value="23" style="width:60px">
+            </div>
+            <div class="set-row">
+                <label for="s-rot">Rotation</label>
+                <select id="s-rot"><option value="0">0°</option><option value="90">90° CW</option><option value="180">180°</option><option value="270">90° CCW</option></select>
+            </div>
+            <div class="set-row">
+                <label for="s-sc">Scale (1.0 = 100%)</label>
+                <input type="number" id="s-sc" value="1.0" step="0.1" style="width:60px">
+            </div>
+            <div class="set-row">
+                <div><label for="s-cuda">CUDA Command</label><small>"ffmpeg cmd" encodes with h264_nvenc</small></div>
+                <input type="checkbox" id="s-cuda">
+            </div>
+        </fieldset>
         <div class="f-row" style="justify-content: flex-end; margin-top: 20px;">
             <button class="btn btn-p" style="width:100%" onclick="$('sets-ov').style.display='none'">Done</button>
         </div>
     </div>
 </div>
 
-<div id="help-ov" class="overlay" onclick="if(event.target===this)this.style.display='none'"><div class="modal" id="md-con"></div></div>
+<div id="help-ov" class="overlay" onclick="if(event.target===this)this.style.display='none'"><div class="modal" id="md-con" role="dialog" aria-label="Help"></div></div>
 
 <div class="hud f-row">
     <span style="font-weight:700; color:#fff">✂</span>
-    <button class="btn btn-icon" onclick="$('sets-ov').style.display='flex'" title="Settings">⚙️</button>
-    <button class="btn btn-icon" onclick="showHelp()" title="Help">?</button>
-    <button class="btn btn-icon" id="b-close" onclick="closeVideo()" title="Close Video" style="display:none">×</button>
+    <button class="btn btn-icon" onclick="$('sets-ov').style.display='flex'" title="Settings" aria-label="Settings">⚙️</button>
+    <button class="btn btn-icon" onclick="showHelp()" title="Help" aria-label="Help">?</button>
 
-    <div class="f-grow f-col" style="justify-content:center">
-        <div class="fname" id="fname">No File Loaded</div>
-        <span class="keys">[Space] Play/Pause &nbsp; [I] In &nbsp; [O] Out &nbsp; [Enter] Add</span>
+    <div class="f-grow f-row" style="justify-content:center; gap:2px">
+        <span class="fname" id="fname">No File Loaded</span>
+        <button class="act-btn del need-file" id="b-close" onclick="closeVideo()" title="Close video" aria-label="Close video">×</button>
     </div>
 
     <div class="f-row" style="gap:2px">
-        <span class="stat" id="tm">0:00</span>
-        <button class="btn btn-icon" style="width:24px" onclick="spd(-0.25)">-</button>
-        <span class="stat" id="spdv" style="min-width:30px">1x</span>
-        <button class="btn btn-icon" style="width:24px" onclick="spd(0.25)">+</button>
+        <button class="btn btn-icon need-file" id="b-play" onclick="togglePlay()" title="Play (Space)" aria-label="Play">▶</button>
+        <span class="stat" id="tm" title="Playhead">0:00.0</span>
+        <button class="btn btn-icon need-file" id="b-mute" onclick="vid.muted = !vid.muted" title="Mute" aria-label="Mute" aria-pressed="false">🔊</button>
+        <button class="btn btn-icon" style="width:24px" onclick="spd(-0.25)" title="Slower" aria-label="Slower">-</button>
+        <span class="stat" id="spdv" style="min-width:30px" title="Playback speed">1x</span>
+        <button class="btn btn-icon" style="width:24px" onclick="spd(0.25)" title="Faster" aria-label="Faster">+</button>
     </div>
 </div>
 
 <div class="vid-box">
     <div id="empty">
         <h2>Drop Video Here</h2>
+        <p class="warn" id="serve" role="alert" hidden></p>
         <button class="btn btn-p" onclick="$('f-in').click()">Browse Files</button>
-        <input type="file" id="f-in" accept="video/*" hidden onchange="load(this.files[0])">
+        <input type="file" id="f-in" accept="video/*" hidden onchange="load(this.files[0])" aria-label="Video file">
+        <p>Files never leave your device: ffmpeg runs in this browser.</p>
+        <p><kbd>Space</kbd> play &middot; <kbd>I</kbd> <kbd>O</kbd> set In / Out &middot; <kbd>Enter</kbd> add segment<br>
+           <kbd>←</kbd> <kbd>→</kbd> 1 s (<kbd>Shift</kbd> 5 s) &middot; <kbd>,</kbd> <kbd>.</kbd> 1 frame</p>
     </div>
-    <video id="v" controls playsinline style="display:none"></video>
+    <video id="v" playsinline style="display:none" onclick="togglePlay()"></video>
     <div id="no-pic"></div>
 </div>
 
+<div id="tl" style="display:none" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0"
+     title="Click or drag to seek &middot; ← → 1 s (Shift 5 s) &middot; , . 1 frame"><div id="tl-segs"></div><i id="tl-ph"></i></div>
+
 <div id="editor">
     <div class="row-head">
-        <span>Segments<span class="info-lbl">(Merged by name)</span></span>
+        <div class="f-row">Segments <button class="btn btn-s" id="b-clear" onclick="clearAll()" title="Delete all segments">Clear</button></div>
         <div class="f-row">
-            <button class="btn" onclick="genCmd()">Cmd</button>
+            <div id="mode" role="group" aria-label="Mode">
+                <button class="btn btn-s" data-m="copy" onclick="setMode('copy')" title="Fast and lossless; starts at the keyframe before In">Copy</button>
+                <button class="btn btn-s" data-m="enc" onclick="setMode('enc')" title="Frame-exact but slow; applies the Re-encode settings (⚙️)">Re-encode</button>
+            </div>
+            <button class="btn btn-s" onclick="genCmd()" title="Show the ffmpeg commands to cut on your own machine">ffmpeg cmd</button>
             <button class="btn btn-p" id="b-cut" onclick="proc()">✂ Cut</button>
         </div>
     </div>
+    <div id="out"></div>
     <div class="list" id="lst"></div>
 </div>
 
@@ -120,6 +139,14 @@ let file = null, secs = [], draft = {s:0, e:0, n:''}, ffmpeg = null, busy = fals
 const now = () => +vid.currentTime.toFixed(2);
 const num = v => parseFloat(v) || 0;
 const mmss = t => (t/60|0) + ':' + String(t%60|0).padStart(2,'0');
+// Times are stored as seconds and shown as m:ss.s; inputs also take h:mm:ss or plain seconds.
+const fmt = t => { t = Math.round(t * 10) / 10; return (t/60|0) + ':' + (t%60).toFixed(1).padStart(4,'0'); };
+const parseT = v => Math.max(0, +String(v).replace(',', '.').split(':').reduce((a, p) => a * 60 + num(p), 0).toFixed(2));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// Browsers block fetching lib/ from a file:// page (Firefox: security.fileuri.strict_origin_policy), so ffmpeg can't load there.
+const SERVE_MSG = 'The browser blocked loading lib/ffmpeg-core from a file:// page. Serve the folder instead:\n'
+    + '  python3 -m http.server 8080\nthen open http://localhost:8080';
+const esc = v => String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 
 // UPDATE CHECK
 if (navigator.serviceWorker) {
@@ -131,6 +158,8 @@ if (navigator.serviceWorker) {
 }
 
 // INIT & DRAG/DROP
+// Shows the file:// problem in the empty state, before segments are marked, instead of only when Cut fails.
+if(location.protocol === 'file:') fetch('lib/ffmpeg-core.js', {method: 'HEAD'}).catch(() => { $('serve').textContent = SERVE_MSG; $('serve').hidden = false; });
 window.ondragenter = () => $('drop').style.display = 'flex';
 window.ondragleave = e => { if(!e.relatedTarget) $('drop').style.display = 'none'; };
 window.ondragover = e => e.preventDefault();
@@ -144,7 +173,7 @@ function closeVideo() {
     vid.load(); // Force unload
     vid.style.display = 'none';
     noPic('');
-    $('b-close').style.display = 'none';
+    document.body.classList.remove('has-file');
     $('empty').style.display = 'flex';
     $('fname').innerText = 'No File Loaded';
     $('tm').innerText = '0:00';
@@ -159,7 +188,7 @@ function load(f) {
     $('empty').style.display = 'none';
     vid.style.display = 'block';
     noPic('');
-    $('b-close').style.display = 'flex';
+    document.body.classList.add('has-file');
     if(vid.src) URL.revokeObjectURL(vid.src);
     vid.src = URL.createObjectURL(f);
 
@@ -167,7 +196,8 @@ function load(f) {
     secs = []; draft = {s:0,e:0,n:''};
     try {
         const d = JSON.parse(localStorage.getItem(`lc_${f.name}_${f.size}`));
-        if(d) { secs = d.secs || (Array.isArray(d)?d:[]); draft = d.dft || draft; toast(`Restored ${secs.length}`); }
+        if(d) { secs = d.secs || (Array.isArray(d)?d:[]); draft = d.dft || draft; }
+        if(secs.length) toast(`Restored ${plural(secs.length, 'segment')} from last session`);
     } catch(e){}
 
     if(!draft.n) draft.n = (secs.length+1)+'';
@@ -177,59 +207,147 @@ function load(f) {
 function save() { if(file) localStorage.setItem(`lc_${file.name}_${file.size}`, JSON.stringify({secs, dft:draft})); }
 
 // PLAYER
-vid.ontimeupdate = () => $('tm').innerText = (vid.currentTime/60|0) + ':' + (vid.currentTime%60).toFixed(1).padStart(4,'0');
+// The timeline #tl is the only scrubber (no native controls): press and drag seeks, pointer capture keeps
+// the drag going outside the bar. Play/pause and mute are buttons in the header.
+const tl = $('tl');
+function showTime(t = vid.currentTime) {
+    $('tm').innerText = fmt(t);
+    $('tl-ph').style.left = t / vid.duration * 100 + '%';
+    tl.setAttribute('aria-valuenow', t.toFixed(1)); tl.setAttribute('aria-valuetext', fmt(t));
+}
+vid.ontimeupdate = () => raf || showTime(); // while playing, tick() draws
+function scrub(e) { const r = tl.getBoundingClientRect(); vid.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * vid.duration; showTime(); }
+tl.onpointerdown = e => { tl.setPointerCapture(e.pointerId); scrub(e); };
+tl.onpointermove = e => { if(tl.hasPointerCapture(e.pointerId)) scrub(e); };
+const togglePlay = () => vid.paused ? vid.play().catch(() => {}) : vid.pause(); // play() rejects without a source
+// While playing, the playhead is redrawn every frame. timeupdate fires only a few times a second and Firefox
+// advances currentTime only every ~40 ms, so the drawn time runs on the wall clock at the playback rate,
+// pulled gently towards currentTime; after a seek or stall (off by more than 0.2 s) it jumps there.
+let raf = 0, shown = 0, last = 0;
+function tick(now) {
+    const t = vid.currentTime;
+    shown += (now - last) / 1000 * vid.playbackRate; last = now;
+    shown = Math.abs(t - shown) > 0.2 ? t : shown + (t - shown) * 0.1;
+    if(vid.paused) { raf = 0; showTime(); } else { showTime(shown); raf = requestAnimationFrame(tick); }
+}
+vid.onplay = vid.onpause = () => {
+    if(!vid.paused && !raf) { shown = vid.currentTime; last = performance.now(); raf = requestAnimationFrame(tick); }
+    const b = $('b-play'), k = vid.paused ? 'Play' : 'Pause';
+    b.innerText = vid.paused ? '▶' : '⏸'; b.title = k + ' (Space)'; b.setAttribute('aria-label', k);
+};
+vid.onvolumechange = () => { $('b-mute').innerText = vid.muted ? '🔇' : '🔊'; $('b-mute').setAttribute('aria-pressed', vid.muted); };
 function spd(d) { vid.playbackRate = Math.max(0.25, vid.playbackRate+d); $('spdv').innerText = vid.playbackRate+'x'; }
 
 // Browsers without a decoder for the video track (e.g. HEVC/H.265 in Chrome on Linux) play only the audio
 // (videoWidth 0) or refuse the file. ffmpeg.wasm has its own decoders, so cutting still works.
 function noPic(msg) { $('no-pic').innerText = msg; $('no-pic').style.display = msg ? 'block' : 'none'; }
-vid.onloadedmetadata = () => noPic(vid.videoWidth ? '' :
-    "No picture: this browser can't decode this video's codec (phone videos are often HEVC/H.265). Audio, times and cutting still work.");
+vid.onloadedmetadata = () => { sync(); noPic(vid.videoWidth ? '' :
+    "No picture: this browser can't decode this video's codec (phone videos are often HEVC/H.265). Audio, times and cutting still work."); };
 vid.onerror = () => { if(file) noPic("This browser can't play this file. You can still type In/Out times and cut."); };
 
-// EDITOR RENDER
+// EDITOR
+// Segment i: secs[i], or the draft row for i = -1.
+const seg = i => i < 0 ? draft : secs[i];
+
+// Rebuilds the segment list; sync() fills in what is derived from the segments.
 function render() {
-    $('lst').innerHTML = secs.map((s,i) => row(i, s)).join('') + row(-1, draft, true);
+    $('lst').innerHTML = secs.map((s, i) => row(i, s)).join('') + row(-1, draft);
+    sync();
 }
 
-function row(i, d, isD) {
-    const fn = (f,v) => isD ? `draft.${f}=${v};save();render()` : `secs[${i}].${f}=${v};save()`;
-    const set = f => isD ? `draft.${f}=now();save();render()` : `secs[${i}].${f}=now();save();render()`;
-    const nameFn = isD ? `draft.n=this.value;save()` : `secs[${i}].n=this.value;save()`;
+// Updates durations, output preview, Cut button and timeline without rebuilding the inputs (keeps focus).
+function sync() {
+    const all = [...secs, draft], g = groups();
+    document.querySelectorAll('#lst .dur').forEach((el, i) => {
+        const d = num(all[i].e) - num(all[i].s);
+        el.innerText = d > 0 ? fmt(d) : '';
+    });
+    $('out').innerText = $('out').title = g.length ? `→ ${plural(g.length, 'file')}: ` + g.map(([n, ss]) =>
+        `${n} (${fmt(ss.reduce((a, s) => a + s.e - s.s, 0))}${ss.length > 1 ? ', ' + plural(ss.length, 'segment') : ''})`).join(', ') : '';
+    if(!busy) $('b-cut').innerText = g.length ? `✂ Cut ${plural(g.length, 'file')}` : '✂ Cut';
+    drawTl();
+}
 
-    // Original Group HTML structure
-    const grp = (f,v,k) => `
-    <div class="t-grp">
-        <button class="t-btn play" onclick="vid.currentTime=${v};vid.play()">▶</button>
-        <button class="t-btn set" onclick="${set(f)}" title="Set ${k}">⌖</button>
-        <input type="number" class="t-in" step="0.1" value="${v}" onchange="${fn(f,'parseFloat(this.value)')}">
+// Labels and titles name the segment, so the controls are also clear to screen readers and browser automation.
+function row(i, d) {
+    const isD = i < 0, ref = isD ? 'draft' : `secs[${i}]`, lbl = isD ? 'New segment' : `Segment ${i + 1}`;
+    const btn = (cls, js, tip, txt) => `<button class="${cls}" onclick="${js}" title="${tip}" aria-label="${lbl}: ${tip}">${txt}</button>`;
+    const grp = (f, k) => `<div class="t-grp">
+        ${btn('t-set', `mark(${i},'${f}')`, `Set ${k} to playhead${isD ? ` (${k[0]})` : ''}`, k)}
+        <input class="t-in" id="t${f}${i}" value="${fmt(num(d[f]))}" onchange="edit(${i},'${f}',this)" title="${k}: m:ss.s or seconds" aria-label="${lbl} ${k}">
+        ${btn('t-play', `vid.currentTime=num(${ref}.${f});vid.play()`, `Play from ${k}`, '▶')}
     </div>`;
-
-    // Original Row HTML structure
-    return `<div class="row ${isD?'draft':''}">
-        ${grp('s', d.s, 'In (I)')} ${grp('e', d.e, 'Out (O)')}
-        <input class="name-in" value="${String(d.n).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" onchange="${nameFn}" placeholder="Name">
-        ${isD ? `<button class="act-btn add" onclick="add()">＋</button>`
-              : `<button class="act-btn del" onclick="secs.splice(${i},1);save();render()">×</button>`}
+    return `<div class="row${isD ? ' draft' : ''}" role="group" aria-label="${lbl}">
+        ${isD ? '<div class="hint">New: I = In, O = Out, Enter = add</div>' : ''}
+        ${grp('s', 'In')} ${grp('e', 'Out')}
+        <span class="dur" title="Duration"></span>
+        <input class="name-in" value="${esc(d.n)}" oninput="${ref}.n=this.value;save();sync()" placeholder="Name"
+            title="Output file name: segments with the same name are joined into one file" aria-label="${lbl} name">
+        ${isD ? btn('act-btn add', 'add()', 'Add (Enter)', '＋') : btn('act-btn del', `secs.splice(${i},1);save();render()`, 'Delete', '×')}
     </div>`;
 }
+
+// Sets In (f = 's') or Out ('e') of segment i to the playhead and flashes the field.
+function mark(i, f) { seg(i)[f] = now(); save(); render(); $(`t${f}${i}`).classList.add('flash'); }
+function edit(i, f, el) { seg(i)[f] = parseT(el.value); el.value = fmt(seg(i)[f]); save(); sync(); }
 
 function add() {
-    if(num(draft.e) <= num(draft.s)) return toast('End time must be after Start');
+    if(num(draft.e) <= num(draft.s)) return toast('Out must be after In');
     secs.push({...draft});
-    draft.s = now(); draft.e = 0; draft.n = (secs.length+1)+'';
+    draft = {s: now(), e: 0, n: String(secs.length + 1)};
     save(); render();
     setTimeout(() => $('lst').scrollTop = $('lst').scrollHeight, 50);
 }
 
-// HOTKEYS
+// Asks with a second click within 3 s instead of confirm(): native dialogs block browser automation.
+function clearAll() {
+    const b = $('b-clear'), armed = b.dataset.armed, disarm = () => { delete b.dataset.armed; b.innerText = 'Clear'; };
+    clearTimeout(b.timer); disarm();
+    if(secs.length && !armed) {
+        b.dataset.armed = 1; b.innerText = `Delete ${plural(secs.length, 'segment')}?`;
+        return b.timer = setTimeout(disarm, 3000);
+    }
+    secs = []; draft = {s: 0, e: 0, n: '1'};
+    save(); render();
+}
+
+// #s-mode (Settings) holds the mode; the Copy | Re-encode toggle and the Re-encode-only settings follow it.
+function setMode(m) {
+    $('s-mode').value = m;
+    for(const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.m === m);
+    $('s-enc').disabled = m === 'copy';
+}
+setMode($('s-mode').value);
+
+// Timeline under the video: saved segments and the draft (In/Out as its edges) in % of the duration.
+function drawTl() {
+    const d = vid.duration, ok = d > 0 && isFinite(d);
+    $('tl').style.display = ok ? '' : 'none';
+    if(!ok) return;
+    tl.setAttribute('aria-valuemax', d.toFixed(1));
+    const pc = t => Math.min(100, Math.max(0, num(t) / d * 100));
+    const bar = (s, cls, tip) => `<div class="${cls}" style="left:${pc(s.s)}%; width:${Math.max(0, pc(s.e) - pc(s.s))}%"${tip ? ` title="${esc(tip)}"` : ''}></div>`;
+    $('tl-segs').innerHTML = secs.map(s => bar(s, 'tl-seg', `${s.n}: ${fmt(num(s.s))}–${fmt(num(s.e))}`)).join('') + bar(draft, 'tl-dft');
+    showTime();
+}
+
+// HOTKEYS (listed in the README and the empty state)
+const seek = d => vid.currentTime = Math.max(0, vid.currentTime + d);
+const frame = d => { vid.pause(); seek(d / 30); }; // assumes 30 fps
+const keys = {
+    ' ': togglePlay,
+    i: () => mark(-1, 's'), o: () => mark(-1, 'e'), enter: add,
+    arrowleft: e => seek(e.shiftKey ? -5 : -1), arrowright: e => seek(e.shiftKey ? 5 : 1),
+    ',': () => frame(-1), '.': () => frame(1),
+};
 window.onkeydown = e => {
-    if(e.target.tagName==='INPUT') return;
-    const k = e.key.toLowerCase();
-    if(k===' ') { e.preventDefault(); vid.paused?vid.play():vid.pause(); }
-    if(k==='i') { draft.s = now(); save(); render(); }
-    if(k==='o') { draft.e = now(); save(); render(); }
-    if(k==='enter') add();
+    const k = e.key.toLowerCase(), t = e.target;
+    if(e.ctrlKey || e.metaKey || e.altKey) return;
+    // In a field, keys type; Enter in the draft row commits the field and adds the segment.
+    if(/INPUT|SELECT/.test(t.tagName)) { if(k === 'enter' && t.closest('.draft')) { t.blur(); add(); } return; }
+    if(!keys[k] || (k === 'enter' && t.tagName === 'BUTTON')) return; // Enter on a focused button clicks it
+    e.preventDefault();
+    keys[k](e);
 };
 
 // PROCESSING
@@ -239,6 +357,9 @@ function getSegs() {
     return arr.map(s => ({s: num(s.s), e: num(s.e), n: String(s.n || 'cut')})).filter(s => s.e > s.s);
 }
 
+// [name, segments] per output file: segments with the same name are joined.
+function groups() { const g = {}; for(const s of getSegs()) (g[s.n] ??= []).push(s); return Object.entries(g); }
+
 const safeName = n => n.replace(/[\\/:*?"'<>|]+/g, '_');
 const shq = a => /^[\w@%+=:,.\/-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`;
 
@@ -246,9 +367,8 @@ const shq = a => /^[\w@%+=:,.\/-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `
 // Copy mode with several segments under one name cuts each into a part file and joins the parts
 // with the concat demuxer (job.list). px: video width*height; set when re-encoding with lib/mt, see mtThreads.
 function getJobs(inp, native, px) {
-    const segs = getSegs();
-    if(!segs.length) return null;
-    const grps = {}; segs.forEach(s => (grps[s.n] = grps[s.n]||[]).push(s));
+    const grps = groups();
+    if(!grps.length) return null;
 
     const copy = $('s-mode').value === 'copy', meta = $('s-meta').checked;
     const crf = $('s-crf').value, rot = $('s-rot').value, scale = $('s-sc').value;
@@ -261,7 +381,7 @@ function getJobs(inp, native, px) {
     const cut = (s, out) => ({ dur: s.e - s.s, args: [...seek(s), '-map','0:v:0', '-map','0:a:0?', '-c','copy',
         '-map_metadata', meta ? '0' : '-1', '-avoid_negative_ts','make_zero', out] });
 
-    return Object.entries(grps).map(([k, g]) => {
+    return grps.map(([k, g]) => {
         const out = `cut_${base}_${safeName(k)}${ext}`;
         const dur = g.reduce((a, s) => a + s.e - s.s, 0);
         if(!copy) {
@@ -287,7 +407,7 @@ function genCmd() {
     if(!file) return toast('No file loaded');
     const jobs = getJobs(file.name, true);
     if(!jobs) return toast('No segments defined');
-    showLog(jobs.map(j => [
+    showLog('ffmpeg commands', jobs.map(j => [
         ...j.runs.map((r, i) => (j.list && i === j.runs.length - 1 ? `printf "file '%s'\\n" ${j.parts.map(shq).join(' ')} > ${shq(j.list)}\n` : '')
             + 'ffmpeg ' + r.args.map(shq).join(' ')),
         ...(j.list ? [`rm ${[...j.parts, j.list].map(shq).join(' ')}`] : [])
@@ -313,8 +433,7 @@ async function getFFmpeg(log, mt = false) {
         });
     } catch(e) {
         ff.terminate();
-        if(location.protocol === 'file:') throw new Error(`${e.message}\nThe browser blocked loading lib/ffmpeg-core from a file:// page. `
-            + `Serve the folder instead:\n  python3 -m http.server 8080\nthen open http://localhost:8080`);
+        if(location.protocol === 'file:') throw new Error(`${e.message}\n${SERVE_MSG}`);
         throw e;
     }
     ff.mt = mt;
@@ -349,7 +468,7 @@ function status() {
         + ` · ${mmss((Date.now() - prog.t0) / 1000)} elapsed`;
     if(p > 0.02 && p < 1) s += ` · ~${mmss(run * (1 - p) / p)} left`;
     if(prog.enc && !prog.mt) s += '\nRe-encoding runs on one CPU thread and can take longer than the clip itself. '
-        + 'Copy mode (⚙️) is much faster, Multi-thread several times faster.';
+        + 'Copy mode is much faster, Multi-thread (⚙️) several times faster.';
     $('log-st').innerText = s;
     $('b-cut').innerText = prog.dur ? `${p*100|0}%` : 'Wait...';
 }
@@ -362,8 +481,8 @@ async function proc() {
 
     busy = true; stopped = false;
     const btn = $('b-cut'); btn.disabled = true;
-    $('log-ov').style.display = 'flex'; $('stop-btn').style.display = 'flex';
-    const l = $('log-con'); l.innerText = '';
+    showLog(`Cutting ${plural(jobs.length, 'file')}`, ''); $('stop-btn').style.display = 'flex';
+    const l = $('log-con');
     const log = s => { l.innerText += s + '\n'; l.scrollTop = l.scrollHeight; };
     const quiet = async f => { try { await f(); } catch(e) {} };
     Object.assign(prog, { t0: Date.now(), rt0: Date.now(), t: 0, dur: 0, label: 'Loading ffmpeg', enc: $('s-mode').value !== 'copy', mt: false });
@@ -411,7 +530,7 @@ async function proc() {
     } catch(e) { log(stopped ? 'Stopped.' : 'Error: ' + e.message); }
     busy = false; clearInterval(tick);
     $('log-st').innerText = ''; $('stop-btn').style.display = 'none';
-    btn.disabled = false; btn.innerText = '✂ Cut';
+    btn.disabled = false; sync();
 }
 
 // Kills the ffmpeg worker; the next cut loads a fresh one.
@@ -428,8 +547,8 @@ async function showHelp() {
     $('help-ov').style.display = 'flex';
     if(!$('md-con').innerHTML) $('md-con').innerHTML = marked.parse(await (await fetch('README.md')).text());
 }
-function showLog(t) { $('log-ov').style.display='flex'; $('log-con').innerText=t; }
-function copyLog() { navigator.clipboard.writeText($('log-con').innerText); $('cp-btn').innerText='Copied!'; setTimeout(()=>$('cp-btn').innerText='Copy Log',1500); }
+function showLog(title, t) { $('log-h').innerText = title; $('log-ov').style.display = 'flex'; $('log-con').innerText = t; }
+function copyLog() { navigator.clipboard.writeText($('log-con').innerText); $('cp-btn').innerText='Copied!'; setTimeout(()=>$('cp-btn').innerText='Copy',1500); }
 function toast(m) { const t=$('toast'); t.innerText=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2500); }
 </script>
 </body>

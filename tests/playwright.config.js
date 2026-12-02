@@ -11,7 +11,9 @@ export default defineConfig({
     use: { baseURL: `http://localhost:${port}/`, acceptDownloads: true },
     projects: [
         { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-        { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+        // Playwright turns off Firefox's strict file:// origin policy, which would let file:// pages load lib/.
+        { name: 'firefox', use: { ...devices['Desktop Firefox'],
+            launchOptions: { firefoxUserPrefs: { 'security.fileuri.strict_origin_policy': true } } } },
     ],
     // Serves the repo root, the way the README describes.
     webServer: {

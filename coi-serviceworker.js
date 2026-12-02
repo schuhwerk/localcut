@@ -1,5 +1,5 @@
 /*! coi-serviceworker v0.1.7 - Modified for PWA Caching */
-const CACHE_NAME = 'localcut-2026-12-02-v4';
+const CACHE_NAME = 'localcut-2026-12-02-v5';
 const ASSETS = [
   './',
   'index.html',
